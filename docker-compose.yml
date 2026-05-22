@@ -1,0 +1,63 @@
+# one command stack: postgres + mock psp + invoice service.
+#
+#   docker compose up --build
+#
+# brings up:
+#   - db              postgres on :5432 (with healthcheck)
+#   - mock-psp        token driven mock payment processor on :8081
+#   - invoice-service the api on :8080, depends on db + mock-psp
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dodo
+      POSTGRES_PASSWORD: dodo_dev_password
+      POSTGRES_DB: dodo_payments
+    ports:
+      - "5432:5432"
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dodo -d dodo_payments"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  mock-psp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BIN_NAME: mock-psp
+    environment:
+      MOCK_PSP_BIND_ADDR: 0.0.0.0:8081
+      RUST_LOG: info,mock_psp=debug
+    ports:
+      - "8081:8081"
+    restart: unless-stopped
+
+  invoice-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BIN_NAME: invoice-service
+    environment:
+      INVOICE_SERVICE_BIND_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://dodo:dodo_dev_password@db:5432/dodo_payments
+      PSP_BASE_URL: http://mock-psp:8081
+      RUST_LOG: info,invoice_service=debug
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      mock-psp:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  dbdata:
