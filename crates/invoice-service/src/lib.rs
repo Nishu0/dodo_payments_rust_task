@@ -1,0 +1,14 @@
+//! invoice and payment service library crate.
+//!
+//! all real logic lives here so the binary stays thin and integration
+//! tests can spin up the app in process.
+
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod router;
+pub mod state;
+
+pub use config::Config;
+pub use error::{ApiError, ApiResult};
+pub use state::AppState;

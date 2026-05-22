@@ -1,0 +1,34 @@
+//! router assembly. handlers are wired here so each module stays small.
+
+use axum::{
+    response::IntoResponse,
+    routing::get,
+    Json, Router,
+};
+use serde_json::json;
+
+use crate::AppState;
+
+pub fn build(state: AppState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
+        .with_state(state)
+}
+
+async fn healthz() -> impl IntoResponse {
+    Json(json!({ "status": "ok" }))
+}
+
+async fn readyz(axum::extract::State(state): axum::extract::State<AppState>) -> impl IntoResponse {
+    match sqlx::query("SELECT 1").execute(&state.pool).await {
+        Ok(_) => (axum::http::StatusCode::OK, Json(json!({ "status": "ready" }))),
+        Err(err) => {
+            tracing::warn!(error = ?err, "readyz failed");
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "status": "not_ready", "reason": "db_unreachable" })),
+            )
+        }
+    }
+}
