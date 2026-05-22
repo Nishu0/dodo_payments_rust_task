@@ -1,0 +1,450 @@
+openapi: 3.0.3
+info:
+  title: dodo payments invoice service
+  description: |
+    minimal invoice and payment api. all endpoints below `/v1` require an api key.
+    money is integer cents (usd only). ids are prefixed at the api edge
+    (`cus_`, `inv_`, `pa_`, `we_`).
+  version: 0.1.0
+servers:
+  - url: http://localhost:8080
+    description: local docker compose stack
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: customers
+  - name: invoices
+  - name: payments
+  - name: webhooks
+
+paths:
+  /healthz:
+    get:
+      summary: liveness probe
+      security: []
+      tags: [health]
+      responses:
+        "200":
+          description: ok
+
+  /readyz:
+    get:
+      summary: readiness probe (checks db connectivity)
+      security: []
+      tags: [health]
+      responses:
+        "200":
+          description: ready
+        "503":
+          description: not ready
+
+  /v1/customers:
+    post:
+      tags: [customers]
+      summary: create a customer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCustomerRequest"
+      responses:
+        "201":
+          description: created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    get:
+      tags: [customers]
+      summary: list customers
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: created_before
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Customer" }
+                  has_more: { type: boolean }
+
+  /v1/customers/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, example: "cus_018f0b6c2c4c7f7b8e8d9f0e1a2b3c4d" }
+    get:
+      tags: [customers]
+      summary: get a customer by id
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/invoices:
+    post:
+      tags: [invoices]
+      summary: create an invoice. server computes total from line items.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInvoiceRequest"
+      responses:
+        "201":
+          description: created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    get:
+      tags: [invoices]
+      summary: list invoices, filterable by status
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [open, paid, void, uncollectible]
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: created_before
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Invoice" }
+                  has_more: { type: boolean }
+
+  /v1/invoices/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, example: "inv_018f..." }
+    get:
+      tags: [invoices]
+      summary: get an invoice by id
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/invoices/{id}/void:
+    post:
+      tags: [invoices]
+      summary: void an open invoice (terminal transition)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "409":
+          description: invalid state transition
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+
+  /v1/invoices/{id}/uncollectible:
+    post:
+      tags: [invoices]
+      summary: mark an open invoice as uncollectible (terminal transition)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "409":
+          description: invalid state transition
+
+  /v1/invoices/{id}/pay:
+    post:
+      tags: [payments]
+      summary: attempt payment via the configured psp
+      description: |
+        requires `Idempotency-Key`. concurrency safe: row level lock on the
+        invoice plus a unique pending payment_attempt ensure at most one
+        charge per invoice in flight.
+
+        outcomes:
+          - 200 status=succeeded: psp accepted, invoice transitioned to paid.
+          - 200 status=failed: psp declined (insufficient_funds, card_declined).
+          - 202 status=pending: psp result is unknown (timeout, 5xx, network error). the attempt stays pending; the reconciler resolves later.
+          - 409: invoice already paid, invoice not payable, or another attempt in flight.
+          - 422: idempotency key was previously used with a different body.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [card_token]
+              properties:
+                card_token:
+                  type: string
+                  description: a mock psp token. one of `tok_success`, `tok_insufficient_funds`, `tok_card_declined`, `tok_timeout`, `tok_network_error`.
+      responses:
+        "200":
+          description: charge resolved (succeeded or declined)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentAttempt" }
+        "202":
+          description: charge result unknown, attempt pending
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentAttempt" }
+        "409":
+          description: conflict (already paid, in flight, etc.)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+        "422":
+          description: idempotency key reuse with different body
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorBody" }
+
+  /v1/webhook_endpoints:
+    post:
+      tags: [webhooks]
+      summary: register a webhook endpoint. signing secret returned exactly once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+      responses:
+        "201":
+          description: created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpoint" }
+    get:
+      tags: [webhooks]
+      summary: list webhook endpoints
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/WebhookEndpoint" }
+
+  /v1/webhook_endpoints/{id}/disable:
+    post:
+      tags: [webhooks]
+      summary: disable a webhook endpoint
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpoint" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: dodo_sk_<prefix>_<secret>
+
+  responses:
+    BadRequest:
+      description: bad request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    Unauthorized:
+      description: missing or invalid api key
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+    NotFound:
+      description: not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorBody" }
+
+  schemas:
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: invalid_state_transition }
+        message: { type: string }
+        detail:
+          description: optional structured details. shape depends on `code`.
+          nullable: true
+
+    Customer:
+      type: object
+      required: [id, name, email, created_at, updated_at]
+      properties:
+        id: { type: string, example: "cus_018f..." }
+        name: { type: string }
+        email: { type: string, format: email }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CreateCustomerRequest:
+      type: object
+      required: [name, email]
+      properties:
+        name: { type: string, maxLength: 255 }
+        email: { type: string, format: email }
+
+    LineItemInput:
+      type: object
+      required: [description, quantity, unit_amount_cents]
+      properties:
+        description: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        unit_amount_cents: { type: integer, minimum: 0, description: "integer cents" }
+
+    LineItem:
+      allOf:
+        - $ref: "#/components/schemas/LineItemInput"
+        - type: object
+          required: [id, position, subtotal_cents]
+          properties:
+            id: { type: string, example: "li_018f..." }
+            position: { type: integer }
+            subtotal_cents:
+              type: integer
+              description: "quantity * unit_amount_cents"
+
+    CreateInvoiceRequest:
+      type: object
+      required: [customer_id, line_items]
+      properties:
+        customer_id: { type: string, example: "cus_018f..." }
+        due_date: { type: string, format: date, nullable: true }
+        line_items:
+          type: array
+          minItems: 1
+          maxItems: 250
+          items: { $ref: "#/components/schemas/LineItemInput" }
+
+    Invoice:
+      type: object
+      required: [id, customer_id, status, currency, total_cents, line_items, created_at, updated_at]
+      properties:
+        id: { type: string, example: "inv_018f..." }
+        customer_id: { type: string }
+        status:
+          type: string
+          enum: [open, paid, void, uncollectible]
+        currency:
+          type: string
+          enum: [USD]
+        total_cents:
+          type: integer
+          description: server computed sum of line items
+        due_date: { type: string, format: date, nullable: true }
+        line_items:
+          type: array
+          items: { $ref: "#/components/schemas/LineItem" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PaymentAttempt:
+      type: object
+      required: [id, invoice_id, status, amount_cents]
+      properties:
+        id: { type: string, example: "pa_018f..." }
+        invoice_id: { type: string }
+        status:
+          type: string
+          enum: [pending, succeeded, failed]
+        amount_cents: { type: integer }
+        psp_ref:
+          type: string
+          nullable: true
+          description: present on `succeeded`
+        error_code:
+          type: string
+          nullable: true
+          description: present on `failed`
+        reason:
+          type: string
+          nullable: true
+          description: present on `pending` (psp_timeout, psp_unreachable, psp_status_500, ...)
+
+    WebhookEndpoint:
+      type: object
+      required: [id, url, disabled, created_at]
+      properties:
+        id: { type: string, example: "we_018f..." }
+        url: { type: string, format: uri }
+        disabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        signing_secret:
+          type: string
+          nullable: true
+          description: only returned on creation. format `whsec_<hex>`.
