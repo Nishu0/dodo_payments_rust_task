@@ -1,0 +1,25 @@
+[package]
+name = "mock-psp"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+description = "token driven mock payment processor used by the invoice service"
+
+[[bin]]
+name = "mock-psp"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+tower-http.workspace = true
+anyhow.workspace = true
