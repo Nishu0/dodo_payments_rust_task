@@ -7,7 +7,7 @@ use anyhow::Result;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use invoice_service::{db, router, AppState, Config};
+use invoice_service::{db, router, seed, AppState, Config};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -18,6 +18,10 @@ async fn main() -> Result<()> {
 
     let pool = db::connect(&config).await?;
     db::migrate(&pool).await?;
+
+    if config.seed_demo_business {
+        seed::bootstrap_if_empty(&pool).await?;
+    }
 
     let state = AppState::new(pool, config.clone());
     let app = router::build(state.clone());
