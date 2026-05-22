@@ -12,6 +12,10 @@ description = "invoice and payment http api for the dodo payments take home"
 name = "invoice-service"
 path = "src/main.rs"
 
+[dev-dependencies]
+reqwest = { workspace = true, features = ["json"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
 [dependencies]
 axum.workspace = true
 tokio.workspace = true
