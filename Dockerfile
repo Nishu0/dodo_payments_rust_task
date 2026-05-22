@@ -4,7 +4,7 @@
 ARG BIN_NAME
 
 # --- builder --------------------------------------------------------------
-FROM rust:1.85-slim-bookworm AS builder
+FROM rust:1.90-slim-bookworm AS builder
 ARG BIN_NAME
 WORKDIR /app
 

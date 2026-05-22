@@ -214,6 +214,43 @@ obvious place to add it.
 
 The five scenarios from the brief, answered specifically.
 
+### Request flow
+
+```
+client          invoice-service                        psp               business's url
+   │                  │                                  │                       │
+   │  POST /pay       │                                  │                       │
+   ├─────────────────▶│                                  │                       │
+   │                  │ ┌── tx_a ───────────────────────┐                        │
+   │                  │ │ select … for update invoice   │                        │
+   │                  │ │ check status = open           │                        │
+   │                  │ │ check no pending attempt      │                        │
+   │                  │ │ insert pending attempt        │                        │
+   │                  │ │ commit  (lock released)       │                        │
+   │                  │ └───────────────────────────────┘                        │
+   │                  │           post /v1/charges       │                       │
+   │                  ├─────────────────────────────────▶│                       │
+   │                  │           result                 │                       │
+   │                  │◀─────────────────────────────────┤                       │
+   │                  │ ┌── tx_b ───────────────────────┐                        │
+   │                  │ │ update payment_attempt        │                        │
+   │                  │ │ if succeeded: invoice → paid  │                        │
+   │                  │ │ insert webhook_events row     │                        │
+   │                  │ │ insert webhook_deliveries     │                        │
+   │                  │ │ commit                        │                        │
+   │                  │ └───────────────────────────────┘                        │
+   │ ◀──── 200/202 ───┤                                                          │
+   │                                                                             │
+   │                  ┌── dispatcher (separate task) ───┐                        │
+   │                  │ select … for update skip locked │                        │
+   │                  │ hmac sha256 sign body           │                        │
+   │                  │ post                            ├───────────────────────▶│
+   │                  │ record outcome + backoff        │◀──── 2xx or fail ──────┤
+   │                  └─────────────────────────────────┘
+```
+
+Two transactions, one psp call between them, dispatcher decoupled. `tx_a` is what guards concurrency; `tx_b` is what couples the state change to the webhook outbox. The lock is **never** held across the psp http call.
+
 ### Concurrency primitive: `select … for update` on the invoice row
 
 Every `POST /invoices/{id}/pay` does, in order, inside one transaction:

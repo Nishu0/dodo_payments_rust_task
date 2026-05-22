@@ -67,7 +67,14 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
         - in: query
           name: created_before
-          schema: { type: string, format: date-time }
+          description: |
+            keyset pagination cursor. pass the `created_at` of the last item
+            from the previous page to fetch the next page. omit to get the
+            most recent items.
+          schema:
+            type: string
+            format: date-time
+            example: "2026-05-30T00:00:00Z"
       responses:
         "200":
           description: ok
@@ -130,7 +137,14 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
         - in: query
           name: created_before
-          schema: { type: string, format: date-time }
+          description: |
+            keyset pagination cursor. pass the `created_at` of the last item
+            from the previous page to fetch the next page. omit to get the
+            most recent items.
+          schema:
+            type: string
+            format: date-time
+            example: "2026-05-30T00:00:00Z"
       responses:
         "200":
           description: ok
@@ -269,7 +283,10 @@ paths:
               type: object
               required: [url]
               properties:
-                url: { type: string, format: uri }
+                url:
+                  type: string
+                  format: uri
+                  example: "https://webhook.site/2db1f9ea-1cc4-4e0d-8e2a-a6c7e916543b"
       responses:
         "201":
           description: created
@@ -363,9 +380,13 @@ components:
       type: object
       required: [description, quantity, unit_amount_cents]
       properties:
-        description: { type: string }
-        quantity: { type: integer, minimum: 1 }
-        unit_amount_cents: { type: integer, minimum: 0, description: "integer cents" }
+        description: { type: string, example: "Widget" }
+        quantity: { type: integer, minimum: 1, example: 2 }
+        unit_amount_cents:
+          type: integer
+          minimum: 0
+          description: "integer cents"
+          example: 4999
 
     LineItem:
       allOf:
@@ -383,8 +404,14 @@ components:
       type: object
       required: [customer_id, line_items]
       properties:
-        customer_id: { type: string, example: "cus_018f..." }
-        due_date: { type: string, format: date, nullable: true }
+        customer_id:
+          type: string
+          example: "cus_019e4efa2b727771956317007f2fa61a"
+        due_date:
+          type: string
+          format: date
+          nullable: true
+          example: "2026-05-30"
         line_items:
           type: array
           minItems: 1
@@ -441,7 +468,10 @@ components:
       required: [id, url, disabled, created_at]
       properties:
         id: { type: string, example: "we_018f..." }
-        url: { type: string, format: uri }
+        url:
+          type: string
+          format: uri
+          example: "https://webhook.site/2db1f9ea-1cc4-4e0d-8e2a-a6c7e916543b"
         disabled: { type: boolean }
         created_at: { type: string, format: date-time }
         signing_secret:
