@@ -15,7 +15,7 @@ use crate::{
     error::ApiError,
     ids,
     invoice_state::{validate_transition, InvoiceStatus},
-    ApiResult, AppState,
+    outbox, ApiResult, AppState,
 };
 
 // ---------------------------------------------------------------------------
@@ -241,6 +241,24 @@ pub async fn create(
         .execute(&mut *tx)
         .await?;
     }
+
+    // emit invoice.created in the same tx as the inserts so the delivery
+    // intent and the state change are atomic.
+    let invoice_id_str = ids::encode(ids::INVOICE, invoice_id);
+    outbox::emit(
+        &mut tx,
+        auth.business_id,
+        "invoice.created",
+        &serde_json::json!({
+            "invoice_id": invoice_id_str,
+            "customer_id": req.customer_id,
+            "total_cents": total_cents,
+            "currency": "USD",
+            "status": "open",
+            "due_date": req.due_date,
+        }),
+    )
+    .await?;
 
     tx.commit().await?;
 
