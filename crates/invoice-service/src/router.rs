@@ -28,6 +28,7 @@ pub fn build(state: AppState) -> Router {
             "/v1/invoices/:id/uncollectible",
             post(handlers::invoices::uncollectible),
         )
+        .route("/v1/invoices/:id/pay", post(handlers::payments::pay))
         .with_state(state)
 }
 
