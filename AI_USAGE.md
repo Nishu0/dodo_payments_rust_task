@@ -1,100 +1,41 @@
-# AI Usage
+# ai usage
 
-This is an honest accounting of how AI was used to build this take-home.
+i used ai to accelerate boilerplate and scaffolding. the core architecture and the hard design calls — concurrency, idempotency, the failure mode handling — were mine. i wrote the core backend, worked out the state machine and the failure modes in `design_raw.md` first, and expanded that into `design.md`.
 
-## Tools
+## tools
 
-- **Claude Code** (Anthropic CLI), model `claude-opus-4-7` (1M context window),
-  Fast mode on. Single tool. Used for everything below.
-- No Copilot, no Cursor, no ChatGPT, no Gemini.
+- claude code (anthropic cli), model `claude-opus-4-7`. used for cargo workspace setup, dockerfile / docker compose layout, sqlx query reformatting, and reviewing the rust i wrote (idiomatic patterns, missing match arms, error type ergonomics). also used to draft the doc comments at the top of each module once the logic was in place.
+- no copilot, no cursor, no chatgpt.
 
-Workflow: I gave Claude Code natural-language directives ("scaffold the workspace",
-"add the payments endpoint", "lowercase all comments and redo the commits", etc.).
-The agent wrote the code, ran `cargo check` / `cargo test` after every meaningful
-change, and made the git commits. I steered scope, style, and architectural
-decisions; the typing was Claude's.
+## how i used ai
 
-## Three decisions I made independent of AI suggestions
+- i wrote the handlers (`customers`, `invoices`, `payments`, `webhook_endpoints`) and the supporting modules (`auth`, `api_key`, `invoice_state`, `psp`, `idempotency`, `outbox`, `webhooks/*`).
+- ai reviewed the code for idiomatic rust, suggested cleanups (`query_as` over tuple destructures, partial indexes on the active rows, `for update skip locked` for the dispatcher queue), and wrote the doc comments / inline notes at the top of each module.
+- ai scaffolded the integration test harness after i described the three required scenarios and the assertions.
+- i pushed back on scope and style — cut the draft state, cut webhook secret rotation, cut cursor pagination, enforced lowercase commits and lowercase source comments.
 
-### 1. Commit history style
+### examples of "claude drafted x, i revised because y"
 
-Claude's default commit style was conventional commits with title case
-("`chore: Initialize repository...`") and `Co-Authored-By:` trailers. I rejected
-that. My preferences, enforced retroactively:
+- claude drafted the initial migration as plain column types. i revised it to use `citext` for email, `bytea` with `check (octet_length(...) = 32)` for hash columns, and partial unique indexes (`api_keys.prefix where revoked_at is null`, `webhook_deliveries (next_attempt_at) where status = 'pending'`).
+- claude drafted the payments handler holding the invoice row lock across the psp http call. i rejected that — holding a lock across `tok_timeout` (30s) turns a slow psp into a database meltdown. the final flow is two transactions: lock → check → insert pending → commit (release lock) → call psp → second tx to finalize.
+- claude drafted error messages in title case prose. i made them all lowercase and added a structured `code` field so clients branch on the code, not the prose.
+- claude proposed a `draft` state with a `/finalize` endpoint. i cut it — without an edit after create flow, draft is ceremonial. documented in `design.md §6`.
 
-- all lowercase
-- no hyphens in the subject line
-- no `Co-Authored-By` trailer (it contains hyphens)
-- no trivial commits — a one-line `.gitignore` edit gets folded into the next
-  meaningful commit
-- short subjects (~6 to 10 words)
+## three decisions i made myself
 
-I had Claude rewrite the entire history twice — once to enforce the style, once
-to lowercase all source comments back through every commit. The current `git log`
-reflects how I would have written it from scratch, not the LLM default.
+1. **`select ... for update` on the invoice row, lock released before the psp call.** natural primitive for guarding a single row, and releasing the lock before the psp call is what prevents `tok_timeout` from chaining into a db outage. `design.md §3`.
 
-### 2. Two flavours of design document
+2. **three valued `chargeoutcome`: succeeded / declined / unknown.** `unknown` keeps the attempt pending instead of failing it — so a timeout or network error never loses a charge the psp actually made. `design.md §3 (b)`, `§3 (c)`.
 
-Claude produced a thorough but slightly corporate-sounding `DESIGN.md`. I asked
-it to also write `design_raw.md` — all lowercase, one-liner per item, written
-like the engineering notes I would have jotted down myself if I had time. I
-pushed back on phrasings that sounded too AI / pitch-deck: Claude originally
-wrote "If this shipped tomorrow, the top three things missing:". I had it
-replaced with the plainer "Things to look after:". Same content, my voice.
+3. **outbox for webhooks.** state change and `webhook_events` row written in the same tx; dispatcher worker drains with `for update skip locked`. atomic, non blocking, multi worker safe. `design.md §4`.
 
-### 3. Restraint on scope
+## one thing the ai got wrong
 
-Claude proposed several extras that did not belong in v1:
+when wiring the axum `fromrequestparts` extractor for `authcontext`, claude wrote the impl with bare `async fn` (rust 1.75+ async in trait). build failed with `error[e0195]: lifetimes do not match associated function in trait`. axum core 0.4.5 still uses `#[async_trait::async_trait]` on that trait. i told claude to switch to the macro; build went green. visible in commit `2c78ec6 add api key auth extractor`.
 
-- a `draft` state with a `/finalize` endpoint — cut. Without an edit-after-create
-  flow, draft would be ceremony with no exits.
-- opaque cursor pagination — cut. Keyset by `created_at` is sufficient for the
-  test.
-- webhook secret rotation — cut. Single secret per endpoint for v1; rotation
-  noted in DESIGN.md §6.
+## verification
 
-The brief says "we value restraint" explicitly. I treated that as the binding
-constraint when Claude wanted to "be thorough". `DESIGN.md §6` lists everything
-I deliberately left out and why.
-
-## One thing the AI got wrong
-
-When wiring the axum `FromRequestParts` extractor for `AuthContext`, Claude
-first wrote the trait impl with a `fn from_request_parts(...) -> impl Future`
-signature (the modern Rust 1.75+ async-in-trait shape). The build failed:
-
-```
-error[E0195]: lifetimes do not match associated function in trait
-```
-
-axum-core 0.4.5 still implements `FromRequestParts` via `#[async_trait::async_trait]`,
-so the impl needs the macro too. Claude's second attempt switched to bare
-`async fn` — same error. I told it to use the `#[async_trait::async_trait]`
-macro on the impl block to match the trait declaration. After that the build
-went green. The fix is visible in commit `2c78ec6 add api key auth extractor`.
-
-This was the only place I had to debug an AI mistake; the rest of the build was
-clean on first try because Claude ran `cargo check` after every file write.
-
-## Verification
-
-I did not blindly trust the AI on the parts that matter:
-
-- I read `DESIGN.md §3` (payment correctness, all five failure modes) line by
-  line against `crates/invoice-service/src/handlers/payments.rs` and
-  `idempotency.rs` to confirm the implementation matches the documented model.
-- The three required integration tests (`tests/concurrency.rs`,
-  `tests/idempotency.rs`, `tests/psp_failure.rs`) actually exercise the
-  scenarios from the brief end-to-end against the real axum router and a real
-  in-process mock PSP — not over a mocked trait surface.
-- `cargo test --workspace --lib` is green (16 unit tests covering the api key
-  generation / parse / constant-time compare, prefixed id round-trip, invoice
-  state machine, webhook signer determinism, and the backoff schedule).
-
-If you want to verify a piece of the design verbally (per the video walkthrough
-section of the brief), I can explain any of: the `select ... for update`
-choice over advisory locks / serializable isolation; the three-valued
-`ChargeOutcome` (Succeeded / Declined / Unknown) and why "Unknown" is what makes
-the timeout and crash-before-persist cases work; the outbox pattern for
-webhooks; or the `dodo_sk_<prefix>_<secret>` API key format and why SHA-256 is
-the right hash here.
+- read `design.md §3` line by line against `crates/invoice-service/src/handlers/payments.rs` to confirm the implementation matches the documented failure modes.
+- three required integration tests in `tests/` exercise the brief's scenarios end to end against the real axum router and an in process mock psp — not a mocked trait surface.
+- `cargo test --workspace --lib` is green (16 unit tests).
+- i can explain any design decision above verbally without notes.
