@@ -8,6 +8,8 @@ pub mod auth;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod handlers;
+pub mod ids;
 pub mod router;
 pub mod seed;
 pub mod state;

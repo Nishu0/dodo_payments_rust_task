@@ -2,17 +2,22 @@
 
 use axum::{
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use serde_json::json;
 
-use crate::AppState;
+use crate::{handlers, AppState};
 
 pub fn build(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .route(
+            "/v1/customers",
+            post(handlers::customers::create).get(handlers::customers::list),
+        )
+        .route("/v1/customers/:id", get(handlers::customers::get))
         .with_state(state)
 }
 
