@@ -7,7 +7,7 @@ use anyhow::Result;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use invoice_service::{db, router, seed, AppState, Config};
+use invoice_service::{db, router, seed, webhooks, AppState, Config};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -23,7 +23,10 @@ async fn main() -> Result<()> {
         seed::bootstrap_if_empty(&pool).await?;
     }
 
-    let state = AppState::new(pool, config.clone());
+    let state = AppState::new(pool.clone(), config.clone());
+
+    webhooks::dispatcher::spawn(pool.clone());
+
     let app = router::build(state.clone());
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;

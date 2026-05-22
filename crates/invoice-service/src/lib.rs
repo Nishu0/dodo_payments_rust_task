@@ -17,6 +17,7 @@ pub mod psp;
 pub mod router;
 pub mod seed;
 pub mod state;
+pub mod webhooks;
 
 pub use config::Config;
 pub use error::{ApiError, ApiResult};

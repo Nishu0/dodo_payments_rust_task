@@ -29,6 +29,14 @@ pub fn build(state: AppState) -> Router {
             post(handlers::invoices::uncollectible),
         )
         .route("/v1/invoices/:id/pay", post(handlers::payments::pay))
+        .route(
+            "/v1/webhook_endpoints",
+            post(handlers::webhook_endpoints::create).get(handlers::webhook_endpoints::list),
+        )
+        .route(
+            "/v1/webhook_endpoints/:id/disable",
+            post(handlers::webhook_endpoints::disable),
+        )
         .with_state(state)
 }
 
