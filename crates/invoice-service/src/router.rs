@@ -18,6 +18,16 @@ pub fn build(state: AppState) -> Router {
             post(handlers::customers::create).get(handlers::customers::list),
         )
         .route("/v1/customers/:id", get(handlers::customers::get))
+        .route(
+            "/v1/invoices",
+            post(handlers::invoices::create).get(handlers::invoices::list),
+        )
+        .route("/v1/invoices/:id", get(handlers::invoices::get))
+        .route("/v1/invoices/:id/void", post(handlers::invoices::void))
+        .route(
+            "/v1/invoices/:id/uncollectible",
+            post(handlers::invoices::uncollectible),
+        )
         .with_state(state)
 }
 

@@ -10,6 +10,7 @@ pub mod db;
 pub mod error;
 pub mod handlers;
 pub mod ids;
+pub mod invoice_state;
 pub mod router;
 pub mod seed;
 pub mod state;
